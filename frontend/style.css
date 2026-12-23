@@ -224,6 +224,9 @@ table.tbl th { color: var(--ink-2); font-weight: 600; background: #f8fafd; }
 .plan-cols { display: flex; gap: 16px; align-items: flex-start; }
 .plan-main { flex: 1; min-width: 0; }
 .plan-side { width: 250px; flex: none; position: sticky; top: 12px; display: flex; flex-direction: column; gap: 12px; }
+.act-pending { border-top: 1px dashed var(--line); padding: 8px 0; font-size: 13px; }
+.act-pending:first-of-type { border-top: 0; }
+.act-subject { font-size: 12px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
 .plan-side .card { padding: 14px 16px; }
 .plan-side h4 { margin: 0 0 8px; font-size: 13px; color: #55618a; }
 .plan-daynav { max-height: 300px; overflow: auto; }
@@ -289,3 +292,18 @@ table.tbl th { color: var(--ink-2); font-weight: 600; background: #f8fafd; }
   #sidebar, #tour-layer { display: none !important; }
 }
 @media (max-width: 860px) { .a4-sheet { padding: 20px 18px; } .a4-opts { grid-template-columns: 1fr; } }
+
+/* ---------- 自定义下拉（zy-dd，归类/科目选择） ---------- */
+.zy-dd { position: relative; display: inline-block; }
+.zy-dd-btn { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 9px; padding: 5px 11px; font-size: 13.5px; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.zy-dd-btn:hover { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+.zy-dd-btn .zy-dd-label { min-width: 52px; text-align: left; }
+.zy-dd-btn .zy-dd-arrow { font-size: 10px; opacity: .55; }
+.zy-dd.open .zy-dd-arrow { transform: rotate(180deg); }
+.zy-dd-menu { display: none; position: absolute; top: calc(100% + 5px); right: 0; min-width: 150px; background: var(--panel); border: 1px solid var(--line); border-radius: 11px; box-shadow: 0 14px 34px rgba(28, 35, 51, .14); padding: 5px; z-index: 70; }
+.zy-dd.open .zy-dd-menu { display: block; animation: zyddIn .12s ease-out; }
+@keyframes zyddIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.zy-dd-item { padding: 8px 11px; border-radius: 8px; font-size: 13.5px; cursor: pointer; color: var(--ink); display: flex; justify-content: space-between; align-items: center; }
+.zy-dd-item:hover { background: var(--brand-soft); color: var(--brand); }
+.zy-dd-item.cur { color: var(--brand); font-weight: 600; }
+.zy-dd-item.cur::after { content: '✓'; }

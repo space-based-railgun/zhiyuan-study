@@ -4,7 +4,7 @@
 课程按天持久化，可回看；LLM 不可用时用知识图谱素材拼装离线课程。"""
 import time
 
-from . import knowledge, llm, paper, store
+from . import knowledge, llm, paper, store, taskbridge, wrongbook
 
 MAX_DAYS = 60
 
@@ -76,16 +76,30 @@ def generate(sid, day):
 
     subject = plan['subject']
     kp_ids = d.get('kp_ids') or []
+    # 已练熟考点（score≥85）跳过讲解，全部练熟则照常生成（复习巩固口径）
+    mastery = store.mastery_levels(sid) or {}
+    active_kps = [k for k in kp_ids if (mastery.get(k) or {}).get('score', 50) < 85]
+    if not active_kps:
+        active_kps = kp_ids
     kps = (knowledge.get_subject(subject) or {}).get('kps') or {}
-    kp_names = [kps[k]['name'] for k in kp_ids if k in kps]
+    kp_names = [kps[k]['name'] for k in active_kps if k in kps]
     if not kp_names:
         raise ValueError('当天没有有效考点')
+
+    # 0) 错题热身段：把最紧的 2 道到期错题放进课程开头（像知道你昨天错哪的老师）
+    warmup = []
+    try:
+        r = wrongbook.due_review(sid, limit=2)
+        for it in r.get('items') or []:
+            warmup.append({'item_id': it.get('id'), 'stem': it.get('stem', ''), 'kp_name': it.get('kp_name', '')})
+    except Exception:  # noqa: BLE001
+        warmup = []
 
     # 1) 课程主体（一次 LLM 调用；离线回退）
     lesson = None
     if llm.available():
         ctx = []
-        for k in kp_ids:
+        for k in active_kps:
             kp = kps.get(k) or {}
             ctx.append('【%s】%s\n要点：%s\n示例：%s' % (
                 kp.get('name', k), kp.get('description', '')[:150],
@@ -95,6 +109,7 @@ def generate(sid, day):
             res = llm.chat_json([
                 {'role': 'user', 'content':
                     '你是大学课程的授课教师，请为当日课程备制完整讲义。科目：%s；今日考点：%s；学生薄弱点：%s。\n\n'
+                    '%s\n\n'
                     '参考资料：\n%s\n\n'
                     '请按四步法输出 JSON：\n'
                     '{"concept": "概念讲解，markdown 格式，每个考点一段，依次包含直观引入、定义与适用条件、最小示例，全节 350-600 字，公式使用 $...$", '
@@ -104,6 +119,8 @@ def generate(sid, day):
                     '"recap": "混合回顾：说明本节内容与前后知识的联系（1-2 句）"}'
                     % (knowledge.subjects().get(subject, subject), '、'.join(kp_names),
                        '、'.join(w['name'] for w in (memory_weak_top(sid) or [])[:3]) or '（未知）',
+                       ('学生今天有 %d 道到期错题（%s），讲解开头请先用两三句安排错题热身，点名这些考点的易错处。'
+                        % (len(warmup), '、'.join(x.get('kp_name', '') for x in warmup))) if warmup else '',
                        '\n'.join(ctx))
                 }], temperature=0.4, max_tokens=3500)
             if res and res.get('worked_example'):
@@ -126,10 +143,10 @@ def generate(sid, day):
     if not lesson:
         lesson = _offline_lesson(kp_ids, kps)
 
-    # 2) 变式验收卷（复用诊断卷引擎，4 题）
+    # 2) 变式验收卷（复用诊断卷引擎，4 题，只考未练熟的考点）
     quiz_pid = ''
     try:
-        p = paper.generate(sid, subject, kp_ids=kp_ids, difficulty='mid', counts={'choice': 2, 'fill': 1, 'solve': 1})
+        p = paper.generate(sid, subject, kp_ids=active_kps, difficulty='mid', counts={'choice': 2, 'fill': 1, 'solve': 1})
         quiz_pid = p.get('paper_id') or p.get('id') or ''
     except Exception:
         quiz_pid = ''
@@ -137,6 +154,7 @@ def generate(sid, day):
     course = {
         'day': day, 'title': d.get('title', ''), 'subject': subject,
         'kp_ids': kp_ids, 'kp_names': kp_names,
+        'warmup': warmup, 'skipped_mastered': [k for k in kp_ids if k not in active_kps],
         'lesson': lesson, 'quiz_pid': quiz_pid,
         'created': time.time(),
     }
@@ -176,3 +194,50 @@ def summary(sid, day=None):
             'kp_names': [k for k in d.get('kp_ids', [])],
             'has_course': bool(course), 'quiz_pid': (course or {}).get('quiz_pid', ''),
             'generated': list_days(sid)}
+
+
+def today_action(sid):
+    """仪表盘「今日学习行动」聚合：计划天 + 课程状态 + 到期复习 + 薄弱 Top3 + 下发状态。"""
+    out = {'plan_day': None, 'plan_title': '', 'subject': '', 'course_ready': False,
+           'dispatched': False, 'plan_finished': False, 'review_due': 0, 'review_items': [],
+           'weak': []}
+    plan = store._read_json(store._path(sid, 'plan.json'), None)
+    if plan:
+        d = next((x for x in plan['days'] if not x.get('status')), None)
+        if d:
+            out['plan_day'] = d['day']
+            out['plan_title'] = d.get('title', '')
+            out['subject'] = plan.get('subject', '')
+            out['course_ready'] = bool(get(sid, d['day']))
+            dd = taskbridge.dispatched_day(sid)
+            out['dispatched'] = bool(dd and dd[1] == d['day'])
+        else:
+            out['plan_finished'] = True
+    try:
+        r = wrongbook.due_review(sid, limit=50)
+        out['review_due'] = r.get('due_n', 0)
+        out['review_items'] = [{'id': x['id'], 'kp_id': x.get('kp_id', ''), 'subject': x.get('subject', ''),
+                                'kp_name': x.get('kp_name', ''),
+                                'stem': x.get('stem', ''), 'due_days_ago': x.get('due_days_ago', 0)}
+                               for x in (r.get('items') or [])[:3]]
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        m = store.mastery_levels(sid) or {}
+        low = sorted(m.items(), key=lambda kv: kv[1].get('score', 50) if isinstance(kv[1], dict) else 50)[:3]
+        for k, v in low:
+            if not isinstance(v, dict):
+                continue
+            kp = knowledge.get_kp(v.get('subject', ''), k) or {}
+            out['weak'].append({'kp_id': k, 'kp': kp.get('name', k), 'subject': v.get('subject', ''),
+                                'score': v.get('score', 50)})
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from . import textbook
+        tb = textbook.dashboard_hint(sid)
+        if tb:
+            out['textbook'] = tb
+    except Exception:  # noqa: BLE001
+        pass
+    return out

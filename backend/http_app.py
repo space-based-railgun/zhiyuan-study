@@ -10,8 +10,8 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler
 
-from . import auth, bank, daily, english, external, knowledge, llm, materials, memory, notes, paper, plan, points, qa, search, store, vocab, weekly, wrongbook
-from . import admin, archive, metrics, pdftext
+from . import activity, auth, bank, biweekly, daily, english, external, knowledge, llm, materials, memory, notes, paper, plan, points, qa, search, scorediag, store, studentreport, textbook, vocab, weekly, wrongbook
+from . import admin, archive, metrics, pdftext, taskbridge
 
 # 静态资源目录：exe 打包后由启动器指向解压出来的资源目录
 FRONTEND = os.path.abspath(os.environ.get('ZY_FRONTEND') or os.path.join(store.BASE, 'frontend'))
@@ -221,6 +221,48 @@ def _dashboard(ctx):
     return {'summary': summary, 'weak': weak, 'history': history, 'memory': mem,
             'llm': llm.available(),
             'points': {k: pstats[k] for k in ('balance', 'today', 'week', 'streak', 'goal', 'weekGoal')}}
+
+
+def _activity_summary(ctx):
+    try:
+        result = activity.summary(ctx['sid'], ctx['query'].get('date'))
+    except ValueError as e:
+        raise ApiError(400, str(e))
+    # L1：后台把当日计划推给今日镜（内部按计划签名与 60 秒节流）
+    taskbridge.kick_push(ctx['sid'], ctx.get('port'))
+    return result
+
+
+def _activity_bridge(ctx):
+    return activity.bridge_status()
+
+
+def _activity_map(ctx):
+    b = ctx['body'] or {}
+    try:
+        activity.set_mapping(ctx['sid'], b.get('key'), b.get('subject'))
+    except ValueError as e:
+        raise ApiError(400, str(e))
+    return {'ok': True}
+
+
+def _activity_ignore(ctx):
+    b = ctx['body'] or {}
+    try:
+        activity.ignore(ctx['sid'], b.get('key'))
+    except ValueError as e:
+        raise ApiError(400, str(e))
+    return {'ok': True}
+
+
+def _taskbridge_status(ctx):
+    return taskbridge.status(ctx['sid'])
+
+
+def _taskbridge_complete(ctx):
+    if not taskbridge.authorized(ctx):
+        raise ApiError(401, '回写凭据无效或来源不是本机')
+    return taskbridge.complete(ctx['sid'], ctx['body'] or {})
 
 
 def _knowledge(ctx):
@@ -472,21 +514,39 @@ def _external_delete(ctx):
 # ---------- 学习计划（定路线） ----------
 
 def _plan_get(ctx):
-    return {'plan': plan.get(ctx['sid'])}
+    out = {'plan': plan.get(ctx['sid'])}
+    dd = taskbridge.dispatched_day(ctx['sid'])
+    if dd and out.get('plan'):
+        out['plan']['dispatched_day'] = dd[1]
+    return out
 
 
 def _plan_create(ctx):
     b = ctx['body'] or {}
     try:
-        return {'plan': plan.create(ctx['sid'], b.get('subject', ''), b.get('goal', ''),
-                                    b.get('exam_date', ''), b.get('daily_minutes', 40),
-                                    b.get('level', 'review'))}
+        result = plan.create(ctx['sid'], b.get('subject', ''), b.get('goal', ''),
+                             b.get('exam_date', ''), b.get('daily_minutes', 40),
+                             b.get('level', 'review'))
     except ValueError as e:
         raise ApiError(400, str(e))
+    taskbridge.kick_push(ctx['sid'], ctx.get('port'), force=True)
+    return {'plan': result}
 
 
 def _plan_done(ctx):
     b = ctx['body'] or {}
+    try:
+        day = int(b.get('day') or 0)
+    except (TypeError, ValueError):
+        day = 0
+    # 契约：已下发今日镜的计划天由证据自动判定完成，不能手动打卡拿分
+    dd = taskbridge.dispatched_day(ctx['sid'])
+    if dd and dd[1] == day:
+        plan_data = plan._load(ctx['sid']) or {}
+        d = next((x for x in plan_data.get('days') or []
+                  if int(x.get('day') or 0) == day), None)
+        if d and not d.get('status'):
+            raise ApiError(400, '这一天已下发今日镜，由证据自动判定完成，不能手动打卡')
     try:
         result, awarded = plan.mark_done(ctx['sid'], b.get('day', 0), b.get('score'))
     except ValueError as e:
@@ -513,9 +573,11 @@ def _daily_summary(ctx):
 def _daily_generate(ctx):
     b = ctx['body'] or {}
     try:
-        return daily.generate(ctx['sid'], int(b.get('day', 0)))
+        result = daily.generate(ctx['sid'], int(b.get('day', 0)))
     except (ValueError, TypeError) as e:
         raise ApiError(400, str(e))
+    taskbridge.kick_push(ctx['sid'], ctx.get('port'), force=True)
+    return result
 
 
 def _daily_get(ctx):
@@ -791,7 +853,7 @@ def _upload_image(ctx):
 
 
 def _upload_extract(ctx):
-    """作文/翻译文档抽取：.txt/.md/.docx → 文本（供批改）；图片 → 存为附件。"""
+    """作文/翻译/问答文档抽取：.txt/.md/.docx/.pdf → 文本（供批改/问答上下文）；图片 → 存为附件。"""
     if not ctx['files']:
         raise ApiError(400, '没有收到文件')
     fname, data = ctx['files'][0]
@@ -800,14 +862,16 @@ def _upload_extract(ctx):
         text = data.decode('utf-8', 'replace')
     elif ext == '.docx':
         text = materials._extract_docx(data)
+    elif ext == '.pdf':
+        text = pdftext.extract(data)
     elif ext.lstrip('.') in ('png', 'jpg', 'jpeg', 'webp', 'gif'):
         name = store.save_image(ctx['sid'], data, ext)
         return {'kind': 'image', 'file': name, 'url': '/api/img?sid=%s&file=%s' % (ctx['sid'], name), 'name': fname}
     else:
-        raise ApiError(400, '仅支持 .txt/.md/.docx 文档或图片')
+        raise ApiError(400, '仅支持 .txt/.md/.docx/.pdf 文档或图片')
     text = (text or '').strip()
     if len(text) < 20:
-        raise ApiError(400, '文档内容太短或无法解析')
+        raise ApiError(400, '文档内容太短或无法解析（扫描版/加密 PDF 无文本层，请改用拍照上传）')
     return {'kind': 'doc', 'text': text[:20000], 'name': fname}
 
 
@@ -849,6 +913,71 @@ def _weekly(ctx):
     return weekly.build(ctx['sid'])
 
 
+def _biweekly(ctx):
+    return biweekly.build(ctx['sid'])
+
+
+def _mirror_status(ctx):
+    day = (ctx.get('query') or {}).get('day') or None
+    return {'items': activity.mirror_status(ctx['sid'], day)}
+
+
+def _mirror_focus(ctx):
+    b = ctx['body'] or {}
+    try:
+        minutes = int(b.get('minutes') or 25)
+    except (TypeError, ValueError):
+        minutes = 25
+    return activity.focus_start(ctx['sid'], minutes, str(b.get('label') or ''))
+
+
+def _today_action(ctx):
+    return daily.today_action(ctx['sid'])
+
+
+def _review_paper(ctx):
+    r = wrongbook.review_paper(ctx['sid'])
+    return r or {'none': True}
+
+
+def _review_advance(ctx):
+    b = ctx['body'] or {}
+    return wrongbook.advance_review(ctx['sid'], b.get('advances') or [])
+
+
+def _mastery_trend(ctx):
+    """掌握度趋势：按天聚合的平均分序列 + 各考点相对 14 天前的变化。"""
+    import datetime
+    prof = store.get_profile(ctx['sid']) or {}
+    hist = prof.get('mastery_hist') or {}
+    m = prof.get('mastery') or {}
+    subject = (ctx.get('query') or {}).get('subject', '')
+    by_day = {}
+    for kid, pts in hist.items():
+        rec = m.get(kid) or {}
+        if subject and rec.get('subject') != subject:
+            continue
+        for p in pts or []:
+            try:
+                d = datetime.date.fromtimestamp(p.get('t', 0)).isoformat()
+            except (OSError, OverflowError, ValueError):
+                continue
+            by_day.setdefault(d, []).append(p.get('s', 0))
+    trend = [{'date': d, 'avg': round(sum(v) / max(1, len(v)))} for d, v in sorted(by_day.items())][-30:]
+    kps = []
+    for k, rec in m.items():
+        if subject and rec.get('subject') != subject:
+            continue
+        series = hist.get(k) or []
+        if len(series) >= 2:
+            old = series[max(0, len(series) - 15)]['s']
+            kps.append({'kp_id': k, 'kp_name': (knowledge.get_kp(rec.get('subject', ''), k) or {}).get('name', k),
+                        'subject': rec.get('subject', ''), 'score': rec.get('score', 50),
+                        'delta': round(rec.get('score', 50) - old, 1)})
+    kps.sort(key=lambda x: -x['delta'])
+    return {'trend': trend, 'kps': kps[:12], 'subject': subject}
+
+
 # ---------------- 管理端接口 ----------------
 
 def _admin_whoami(ctx):
@@ -880,6 +1009,80 @@ def _admin_longterm(ctx):
 def _admin_ai_summary(ctx):
     _admin_guard(ctx)
     return admin.ai_summary()
+
+
+def _admin_student_report(ctx):
+    _admin_guard(ctx)
+    sid = (ctx.get('query') or {}).get('sid') or ''
+    if not SID_RE.match(sid):
+        raise ApiError(400, 'sid 不合法')
+    if sid not in store.list_students():
+        raise ApiError(404, '学习档案不存在')
+    try:
+        days = int((ctx.get('query') or {}).get('days') or 14)
+    except (TypeError, ValueError):
+        days = 14
+    return studentreport.build(sid, max(7, min(30, days)))
+
+
+def _admin_score_diag(ctx):
+    _admin_guard(ctx)
+    b = ctx['body'] or {}
+    text = str(b.get('text') or '')
+    if len(text.strip()) < 10:
+        raise ApiError(400, '请粘贴成绩数据或选择成绩文件')
+    if len(text) > 400_000:
+        raise ApiError(413, '成绩数据过大（上限 40 万字符），请按班级分批诊断')
+    try:
+        full = float(b.get('full_score') or 100)
+        pass_pct = float(b.get('pass_pct') or 60)
+        exc_pct = float(b.get('exc_pct') or 85)
+    except (TypeError, ValueError):
+        full, pass_pct, exc_pct = 100.0, 60.0, 85.0
+    return scorediag.diagnose(text,
+                              exam_name=str(b.get('exam_name') or ''),
+                              full_score=max(10, min(1000, full)),
+                              pass_pct=max(30, min(90, pass_pct)),
+                              exc_pct=max(50, min(100, exc_pct)),
+                              focus=str(b.get('focus') or '')[:80],
+                              mask=bool(b.get('mask', True)))
+
+
+def _tb_upload(ctx):
+    b = ctx['body'] or {}
+    return textbook.upload(ctx['sid'], str(b.get('name') or ''), str(b.get('text') or ''))
+
+
+def _tb_outline(ctx):
+    return textbook.outline(ctx['sid'], (ctx.get('query') or {}).get('bid') or '')
+
+
+def _tb_section(ctx):
+    q = ctx.get('query') or {}
+    return textbook.section_lesson(ctx['sid'], q.get('bid') or '', q.get('idx') or 0)
+
+
+def _tb_quiz(ctx):
+    q = ctx.get('query') or {}
+    return textbook.section_quiz(ctx['sid'], q.get('bid') or '', q.get('idx') or 0)
+
+
+def _tb_chapter(ctx):
+    return textbook.chapter_quiz(ctx['sid'], (ctx.get('query') or {}).get('bid') or '')
+
+
+def _tb_progress(ctx):
+    b = ctx['body'] or {}
+    try:
+        idx = int(b.get('idx') or 0)
+    except (TypeError, ValueError):
+        idx = 0
+    return textbook.set_progress(ctx['sid'], b.get('bid') or '', idx)
+
+
+def _tb_delete(ctx):
+    b = ctx['body'] or {}
+    return {'ok': bool(textbook.delete(ctx['sid'], b.get('bid') or ''))}
 
 
 def _admin_prune(ctx):
@@ -970,7 +1173,9 @@ def _qa(ctx):
         raise ApiError(400, '学习档案不存在（可能是浏览器里的旧缓存），请刷新页面后重试')
     r = qa.answer(ctx['sid'], q, subject=b.get('subject') or None,
                   mode=b.get('mode', 'guide'), image=image,
-                  use_web=bool(b.get('use_web', True)))
+                  use_web=bool(b.get('use_web', True)),
+                  file_text=(b.get('file_text') or '')[:12000] or None,
+                  file_name=(b.get('file_name') or '').strip()[:120] or None)
     if r.get('error'):
         raise ApiError(400, r.get('message', r['error']))
     r['channel'] = llm.last_channel()   # 本次由哪条通道生成（含免费兜底）
@@ -1005,6 +1210,11 @@ ROUTES = {
     ('POST', 'wrongbook/practice'): _wrongbook_practice,
     ('POST', 'wrongbook/resolve'): _wrongbook_resolve,
     ('GET', 'weekly'): _weekly,
+    ('GET', 'biweekly'): _biweekly,
+    ('GET', 'today/action'): _today_action,
+    ('GET', 'review/paper'): _review_paper,
+    ('POST', 'review/advance'): _review_advance,
+    ('GET', 'mastery/trend'): _mastery_trend,
     ('GET', 'archive/status'): _archive_status,
     ('POST', 'archive/run'): _archive_run,
     # 管理端（看用户数/调用数/反馈数/长期总结）
@@ -1012,6 +1222,16 @@ ROUTES = {
     ('GET', 'admin/overview'): _admin_overview,
     ('GET', 'admin/daily'): _admin_daily,
     ('GET', 'admin/users'): _admin_users,
+    ('GET', 'admin/student-report'): _admin_student_report,
+    ('POST', 'admin/score-diag'): _admin_score_diag,
+    ('POST', 'textbook/upload'): _tb_upload,
+    ('GET', 'textbook/list'): lambda ctx: textbook.list_books(ctx['sid']),
+    ('GET', 'textbook/outline'): _tb_outline,
+    ('GET', 'textbook/section'): _tb_section,
+    ('GET', 'textbook/quiz'): _tb_quiz,
+    ('GET', 'textbook/chapter-quiz'): _tb_chapter,
+    ('POST', 'textbook/progress'): _tb_progress,
+    ('POST', 'textbook/delete'): _tb_delete,
     ('GET', 'admin/longterm'): _admin_longterm,
     ('POST', 'admin/ai-summary'): _admin_ai_summary,
     ('POST', 'admin/prune'): _admin_prune,
@@ -1020,6 +1240,14 @@ ROUTES = {
     ('POST', 'auth/register'): _auth_register,
     ('POST', 'auth/login'): _auth_login,
     ('GET', 'dashboard'): _dashboard,
+    ('GET', 'activity/summary'): _activity_summary,
+    ('GET', 'activity/bridge'): _activity_bridge,
+    ('POST', 'activity/map'): _activity_map,
+    ('POST', 'activity/ignore'): _activity_ignore,
+    ('GET', 'today/mirror/status'): _mirror_status,
+    ('POST', 'today/mirror/focus'): _mirror_focus,
+    ('GET', 'bridge/tasks/state'): _taskbridge_status,
+    ('POST', 'bridge/tasks/complete'): _taskbridge_complete,
     ('GET', 'knowledge'): _knowledge,
     ('POST', 'qa'): _qa,
     ('GET', 'english/prompts'): _english_prompts,
@@ -1245,6 +1473,8 @@ class Handler(BaseHTTPRequestHandler):
             r = qa.answer_stream(sid, q, subject=body.get('subject') or None,
                                  mode=body.get('mode', 'guide'), image=image,
                                  use_web=bool(body.get('use_web', True)),
+                                 file_text=(body.get('file_text') or '')[:12000] or None,
+                                 file_name=(body.get('file_name') or '').strip()[:120] or None,
                                  on_delta=lambda t: emit('delta', {'t': t}))
             if r.get('error'):
                 emit('error', {'message': r.get('message', r['error'])})
@@ -1310,6 +1540,7 @@ class Handler(BaseHTTPRequestHandler):
                     sid = ''
                 ctx = {'sid': sid, 'query': query, 'body': body, 'files': files,
                        'headers': self.headers,
+                       'port': self.server.server_address[1],
                        'client_ip': (self.client_address or ('?',))[0]}
                 llm.set_request_user(sid)   # 本请求的 LLM 配置按账号隔离（云端多用户 / 本地多档案通用）
                 result = handler(ctx)

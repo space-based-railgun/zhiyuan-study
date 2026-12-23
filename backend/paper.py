@@ -4,7 +4,7 @@
 import random
 import time
 
-from . import english, knowledge, llm, materials, points, search, store, wrongbook
+from . import bank, english, knowledge, llm, materials, points, search, store, wrongbook
 
 MATH_TYPES = ['choice', 'fill', 'compute', 'proof']
 
@@ -39,12 +39,53 @@ def generate(sid, subject, kp_ids=None, difficulty='mid', counts=None):
     n_choice = int(counts.get('choice', 3))
     n_fill = int(counts.get('fill', 2))
     n_solve = int(counts.get('solve', 2))
-    questions = None
-    if llm.available():
-        questions = _llm_questions(subject, kps_ctx, mat_ctx, difficulty, n_choice, n_fill, n_solve)
-    offline = questions is None
-    if offline:
-        questions = _offline_questions(subject, kp_ids, n_choice, n_fill, n_solve)
+
+    # 题库优先混编：与所选考点一致的题库真题直接选用（带完整解析），不足的槽位再 AI 命题
+    want = {'choice': n_choice, 'fill': n_fill, 'solve': n_solve}
+    got = {'choice': 0, 'fill': 0, 'solve': 0}
+    questions = []
+    used_bank = set()
+    bank_pool = []
+    for kid in kp_ids:
+        r_bank = bank.search(subject=subject, kp=kid, size=10)
+        items_bank = r_bank.get('items') if isinstance(r_bank, dict) else r_bank
+        for cand in (items_bank or []):
+            if cand['id'] in used_bank:
+                continue
+            used_bank.add(cand['id'])
+            bank_pool.append(cand)
+    for cand in bank_pool:
+        t = cand.get('type')
+        if t in want and got[t] < want[t]:
+            it = bank.get_item(cand['id'])  # 两级读取：候选 → 完整题（含解析）
+            if not it or not it.get('stem'):
+                continue
+            kid0 = (it.get('kp_ids') or kp_ids[:1])[0]
+            kp = sub['kps'].get(kid0)
+            questions.append({
+                'id': 'B:' + str(it['id']), 'type': it.get('type', t), 'stem': it['stem'],
+                'options': it.get('options'), 'answer': it['answer'],
+                'analysis': it.get('solution', ''), 'kp_id': kid0,
+                'kp_name': kp['name'] if kp else '', 'difficulty': it.get('difficulty', difficulty),
+                'origin': 'bank',
+            })
+            got[t] += 1
+    remain = {t: want[t] - got[t] for t in want}
+
+    questions_ai = None
+    offline = False
+    if any(v > 0 for v in remain.values()):
+        if llm.available():
+            questions_ai = _llm_questions(subject, kps_ctx, mat_ctx, difficulty,
+                                          remain['choice'], remain['fill'], remain['solve'])
+        offline = questions_ai is None
+        if offline:
+            questions_ai = _offline_questions(subject, kp_ids,
+                                              remain['choice'], remain['fill'], remain['solve'])
+        questions += questions_ai or []
+    else:
+        # 题库足量覆盖全部配额：无需 AI 命题
+        offline = False
 
     paper = {
         'id': ('p%s' % time.time_ns())[-12:],
@@ -101,6 +142,12 @@ def _gen_english(sid, counts):
 
 def _llm_questions(subject, kps_ctx, mat_ctx, difficulty, n_choice, n_fill, n_solve):
     diff_note = {'easy': '基础直接题', 'mid': '常规考试难度', 'hard': '含1-2道综合提升题'}[difficulty]
+    sub_name = knowledge.subjects().get(subject, subject)
+    subject_note = ''
+    if subject in ('biology', 'chemistry'):
+        subject_note = ('本科目为大学本科水平课程：命题侧重机制解释、定量计算与实验设计'
+                        '（生物：生物化学/细胞生物学/分子遗传学；化学：普通化学原理/分析化学/有机反应机理），'
+                        '避免高中化的记忆性简答题。')
     user = '\n\n'.join(filter(None, [
         '基于以下知识点命制一份诊断卷（%s）。\n%s\n%s' % (diff_note, '\n\n'.join(kps_ctx),
                                                        ('优先贴合校本资料：\n' + mat_ctx) if mat_ctx else ''),
@@ -111,7 +158,8 @@ def _llm_questions(subject, kps_ctx, mat_ctx, difficulty, n_choice, n_fill, n_so
         '"answer": "选择题填字母；填空/解答题给完整参考答案", "analysis": "解题步骤与易错提醒"}]}',
     ]))
     try:
-        res = llm.chat_json([{'role': 'system', 'content': '你是资深的大学数学命题老师，题目严谨、答案准确、难度适中。'},
+        res = llm.chat_json([{'role': 'system', 'content': '你是资深的大学%s命题老师，题目须达到大学本科课程水平、答案准确、难度适中。%s'
+                              % (sub_name, subject_note)},
                              {'role': 'user', 'content': user}], temperature=0.5)
     except llm.LLMError:
         return None

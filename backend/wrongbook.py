@@ -239,7 +239,8 @@ def due_review(sid, limit=6):
             kp = knowledge.get_kp(it.get('subject', ''), it.get('kp_id', '')) or {}
             out.append({'id': it['id'], 'kind': it['kind'], 'category': it['category'],
                         'stem': it['stem'][:80],
-                        'kp_name': kp.get('name', '') or it['category'],
+                        'kp_id': it.get('kp_id', ''), 'subject': it.get('subject', ''),
+                        'kp_name': kp.get('name', '') or it.get('category', ''),
                         'stage': it['review_stage'],
                         'due_days_ago': round((now - it['next_review']) / 86400, 1)})
     out.sort(key=lambda x: -x['due_days_ago'])
@@ -287,3 +288,55 @@ def grouped(sid):
         by_kind[it['kind']] = by_kind.get(it['kind'], 0) + 1
     return {'items': items[:150], 'total': len(items), 'due_n': due_n,
             'byCategory': sorted(by_cat.items(), key=lambda x: -x[1]), 'byKind': by_kind}
+
+
+# ---------------- 每日复习卷（到期错题自动组装，复用诊断卷引擎） ----------------
+
+def review_paper(sid, limit=6):
+    """把到期错题按主导科目组装成一张验收卷。返回 {paper, subject, due_items, kp_ids}；无到期返回 None。"""
+    from . import paper
+    due = due_review(sid, limit=limit)
+    items = due.get('items') or []
+    if not items:
+        return None
+    by_subject = {}
+    for it in items:
+        by_subject.setdefault(it.get('subject') or '', []).append(it)
+    subject, group = max(by_subject.items(), key=lambda kv: len(kv[1]))
+    kp_ids = sorted({x.get('kp_id') for x in group if x.get('kp_id')})
+    n = len(group)
+    counts = {'choice': min(4, max(2, n)), 'fill': 1 if n >= 2 else 0, 'solve': 1 if n >= 3 else 0}
+    counts = {k: v for k, v in counts.items() if v > 0}
+    p = paper.generate(sid, subject, kp_ids=kp_ids or None, difficulty='basic', counts=counts)
+    store.log_event(sid, 'review_paper', {'subject': subject, 'due': n, 'paper_id': p.get('paper_id', '')})
+    return {'paper': p, 'subject': subject, 'due_items': group, 'kp_ids': kp_ids}
+
+
+def advance_review(sid, advances):
+    """复习卷验收：按对错推进错题遗忘曲线（与变式重练同规则，记入 practice 历史）。"""
+    w = _load(sid)
+    advanced = graduated = 0
+    now = time.time()
+    for a in advances or []:
+        iid = a.get('item_id')
+        correct = bool(a.get('correct'))
+        it = next((x for x in w['items'] if x['id'] == iid), None)
+        if not it or it.get('resolved'):
+            continue
+        stage = int(it.get('review_stage') or 0)
+        if correct:
+            stage += 1
+            it['review_stage'] = stage
+            it['review_graduated'] = stage >= GRADUATE_STAGE
+            it['next_review'] = None if it.get('review_graduated') else now + REVIEW_INTERVALS[stage - 1]
+        else:
+            it['review_stage'] = 0
+            it['review_graduated'] = False
+            it['next_review'] = now + REVIEW_INTERVALS[0]
+        it.setdefault('practice', []).append({'correct': correct, 't': now, 'via': 'review-paper'})
+        advanced += 1
+        graduated += 1 if it.get('review_graduated') else 0
+    if advanced:
+        _save(sid, w)
+        store.log_event(sid, 'review_advance', {'advanced': advanced, 'graduated': graduated})
+    return {'advanced': advanced, 'graduated': graduated}

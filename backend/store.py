@@ -408,6 +408,10 @@ def observe_answer(sid, kp_id, subject, correct):
     rec['last'] = time.time()
     rec['subject'] = subject
     m[kp_id] = rec
+    # 掌握度趋势快照：每考点保留最近 60 个点（知识图谱页趋势曲线 / 周报增量用）
+    hist = prof.setdefault('mastery_hist', {}).setdefault(kp_id, [])
+    hist.append({'t': time.time(), 's': rec['score']})
+    prof['mastery_hist'][kp_id] = hist[-60:]
     save_profile(sid, prof)
     return rec
 

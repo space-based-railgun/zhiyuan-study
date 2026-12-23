@@ -39,10 +39,41 @@ def metrics(sid):
     weak = weak[:5]
 
     st = points.stats(p)
+
+    # 场外投入：今日镜证据验收完成的天数（不进入积分）
+    evidence_minutes = 0
+    evidence_days = 0
+    try:
+        plan_data = store._read_json(store._path(sid, 'plan.json'), None) or {}
+        for d in plan_data.get('days') or []:
+            ev = d.get('evidence') or {}
+            if not ev or (d.get('done_ts') or 0) < since:
+                continue
+            evidence_minutes += max(0, int(ev.get('minutes') or 0))
+            evidence_days += 1
+    except Exception:  # noqa: BLE001
+        pass
+
+    # 掌握度 14 天变化（有快照的考点才算，进步可见）
+    prof = store.get_profile(sid) or {}
+    m = prof.get('mastery') or {}
+    mhist = prof.get('mastery_hist') or {}
+    cut = now - 14 * 86400
+    deltas = []
+    for kid, rec in m.items():
+        series = mhist.get(kid) or []
+        if len(series) < 2:
+            continue
+        old = next((p.get('s') for p in series if p.get('t', 0) >= cut), series[0].get('s'))
+        deltas.append(rec.get('score', 50) - old)
+    mastery_delta = round(sum(deltas) / len(deltas), 1) if deltas else None
+
     return {'days': 7, 'events': ev_by_type, 'pointsWeek': sum(pts_by_cat.values()),
             'pointsByCat': pts_by_cat, 'wrongNew': wrong_new, 'wrongResolved': wrong_done,
             'wrongOpen': wrong_open, 'weakKps': weak, 'streak': st.get('streak', 0),
-            'weekPts': st.get('week', 0), 'weekGoal': st.get('weekGoal', 0)}
+            'weekPts': st.get('week', 0), 'weekGoal': st.get('weekGoal', 0),
+            'evidenceMinutes': evidence_minutes, 'evidenceDays': evidence_days,
+            'masteryDelta': mastery_delta}
 
 
 def build(sid):
@@ -53,6 +84,8 @@ def build(sid):
              '；本周积分 %d/%s' % (m['weekPts'], m['weekGoal'] or '∞') +
              '；连续达标 %d 天' % m['streak'] +
              '；新增错题 %d，解决 %d，未解决 %d' % (m['wrongNew'], m['wrongResolved'], m['wrongOpen']) +
+             '；场外证据 %d 分钟（%d 天，不计积分）' % (m.get('evidenceMinutes', 0), m.get('evidenceDays', 0)) +
+             ('；掌握度 14 天变化：%+s 分' % m['masteryDelta'] if m.get('masteryDelta') is not None else '') +
              '；薄弱点：' + ('、'.join('%s(%s)' % (x['kp'], x['level']) for x in m['weakKps']) or '暂无数据'))
 
     if llm.available():
@@ -70,6 +103,7 @@ def build(sid):
 
     lines = ['【本周亮点】', '· 行为记录：%s' % ('，'.join('%s %d 次' % (k, v) for k, v in sorted(m['events'].items(), key=lambda x: -x[1])[:4]) or '本周暂无学习记录'),
              '· 获得积分 %d，连续达标 %d 天' % (m['weekPts'], m['streak']),
+             '· 场外投入：今日镜证据 %d 分钟（%d 天，不计积分）' % (m.get('evidenceMinutes', 0), m.get('evidenceDays', 0)),
              '', '【薄弱信号】',
              '· 新增错题 %d、未解决 %d；薄弱点：%s' % (m['wrongNew'], m['wrongOpen'], '、'.join(x['kp'] for x in m['weakKps']) or '暂无'),
              '', '【下周建议】',

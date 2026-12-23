@@ -44,12 +44,13 @@ def _vision_read(image_bytes, mime):
         return None
 
 
-def _prepare(sid, question, subject, image, use_materials, use_web):
-    """问答公共前置：视觉读题、考点匹配、资料与联网检索。"""
+def _prepare(sid, question, subject, image, use_materials, use_web, file_text=None):
+    """问答公共前置：视觉读题、上传文件文本、考点匹配、资料与联网检索。"""
     image_text = ''
     if image:
         image_text = _vision_read(*image) or ''
-    full_question = (question + '\n' + image_text).strip()
+    file_text = (file_text or '').strip()
+    full_question = (question + '\n' + image_text + '\n' + file_text[:1500]).strip()
     matched = knowledge.match_kps(full_question, subject=subject, top=3)
     kp_ctx = ''
     if matched:
@@ -79,14 +80,15 @@ def _prepare(sid, question, subject, image, use_materials, use_web):
         gctx = memory.global_context()
     except Exception:
         gctx = ''
-    return {'image_text': image_text, 'full_question': full_question, 'matched': matched,
+    return {'image_text': image_text, 'file_text': file_text[:12000], 'full_question': full_question, 'matched': matched,
             'kp_ctx': kp_ctx, 'mat_chunks': mat_chunks, 'mat_ctx': mat_ctx,
             'web_results': web_results, 'web_ctx': web_ctx, 'tctx': tctx, 'gctx': gctx}
 
 
-def answer(sid, question, subject=None, mode='guide', image=None, use_materials=True, use_web=True):
-    """image: (bytes, mime) 或 None"""
-    p = _prepare(sid, question, subject, image, use_materials, use_web)
+def answer(sid, question, subject=None, mode='guide', image=None, use_materials=True, use_web=True,
+           file_text=None, file_name=None):
+    """image: (bytes, mime) 或 None；file_text: 上传文档抽取的文本（PDF/TXT/MD）"""
+    p = _prepare(sid, question, subject, image, use_materials, use_web, file_text)
     image_text, full_question, matched = p['image_text'], p['full_question'], p['matched']
     if image and not image_text and not question.strip():
         return {'error': 'vision_unavailable',
@@ -101,6 +103,7 @@ def answer(sid, question, subject=None, mode='guide', image=None, use_materials=
             p['tctx'] and '【个性化教学上下文】\n' + p['tctx'],
             p['kp_ctx'] and '【候选考点参考】\n' + p['kp_ctx'],
             p['mat_ctx'],
+            p['file_text'] and '【学生上传文件摘录（用户提供，以其内容为准）】\n' + p['file_text'],
             p['web_ctx'],
             image_text and '【图片题面转录】\n' + image_text,
             '学生的问题：%s' % (question or '（见图片）'),
@@ -117,10 +120,12 @@ def answer(sid, question, subject=None, mode='guide', image=None, use_materials=
             result = None
     if result is None:
         result = _offline_answer(full_question, question, matched, p['mat_chunks'], mode, subject)
-    return _finalize(sid, question, image, image_text, matched, p['mat_chunks'], p['web_results'], result, mode, subject)
+    return _finalize(sid, question, image, image_text, matched, p['mat_chunks'], p['web_results'], result, mode, subject,
+                     file_name=file_name, file_text=p['file_text'])
 
 
-def _finalize(sid, question, image, image_text, matched, mat_chunks, web_results, result, mode, subject):
+def _finalize(sid, question, image, image_text, matched, mat_chunks, web_results, result, mode, subject,
+              file_name=None, file_text=''):
     kp_ids = [kp['id'] for _, kp, _ in matched]
     # 联网结果并入来源（无论是否离线）
     if web_results:
@@ -150,6 +155,8 @@ def _finalize(sid, question, image, image_text, matched, mat_chunks, web_results
     result['matched_kps'] = [{'id': kp['id'], 'name': kp['name'], 'subject': s} for s, kp, _ in matched]
     if image and not result.get('image_note'):
         result['image_note'] = '已接收图片' + ('，视觉模型转录见引导内容' if image_text else '（离线模式无法识别图片文字）')
+    if file_text:
+        result['file_note'] = '已解析上传文件「%s」（约 %d 字），内容已作为答题上下文' % (file_name or '文档', len(file_text))
     return result
 
 
@@ -201,9 +208,9 @@ def _parse_sections(text, matched):
 
 
 def answer_stream(sid, question, subject=None, mode='guide', image=None,
-                  use_materials=True, use_web=True, on_delta=None):
+                  use_materials=True, use_web=True, on_delta=None, file_text=None, file_name=None):
     """流式问答：AI 输出通过 on_delta(chunk) 逐段回调（SSE 用），返回结构与 answer() 一致。"""
-    p = _prepare(sid, question, subject, image, use_materials, use_web)
+    p = _prepare(sid, question, subject, image, use_materials, use_web, file_text)
     image_text, full_question, matched = p['image_text'], p['full_question'], p['matched']
     if image and not image_text and not question.strip():
         return {'error': 'vision_unavailable',
@@ -217,6 +224,7 @@ def answer_stream(sid, question, subject=None, mode='guide', image=None,
             p['tctx'] and '【个性化教学上下文】\n' + p['tctx'],
             p['kp_ctx'] and '【候选考点参考】\n' + p['kp_ctx'],
             p['mat_ctx'],
+            p['file_text'] and '【学生上传文件摘录（用户提供，以其内容为准）】\n' + p['file_text'],
             p['web_ctx'],
             image_text and '【图片题面转录】\n' + image_text,
             '学生的问题：%s' % (question or '（见图片）'),
@@ -235,7 +243,8 @@ def answer_stream(sid, question, subject=None, mode='guide', image=None,
         result = _offline_answer(full_question, question, matched, p['mat_chunks'], mode, subject)
         if on_delta:
             on_delta(result.get('explanation', ''))
-    return _finalize(sid, question, image, image_text, matched, p['mat_chunks'], p['web_results'], result, mode, subject)
+    return _finalize(sid, question, image, image_text, matched, p['mat_chunks'], p['web_results'], result, mode, subject,
+                     file_name=file_name, file_text=p['file_text'])
 
 
 def _normalize_llm(res, matched, mat_chunks):

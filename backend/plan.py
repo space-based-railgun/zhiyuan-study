@@ -181,6 +181,30 @@ def mark_done(sid, day, score=None):
     return _decorate(sid, plan), awarded
 
 
+def mark_done_by_evidence(sid, day, evidence):
+    """今日镜证据验收完成：只记完成与证据，不发放积分。"""
+    plan = _load(sid)
+    if not plan:
+        raise ValueError('还没有学习计划')
+    d = next((x for x in plan['days'] if x['day'] == int(day)), None)
+    if not d:
+        raise ValueError('计划里没有这一天')
+    changed = False
+    if not d.get('status'):
+        d['status'] = 'done'
+        d['done_ts'] = time.time()
+        d['evidence'] = evidence
+        changed = True
+    else:
+        # 已手动完成时保留原状态，只补证据
+        if not d.get('evidence'):
+            d['evidence'] = evidence
+    _save(sid, plan)
+    store.log_event(sid, 'plan', {'action': 'done-by-evidence', 'day': day,
+                                  'minutes': evidence.get('minutes'), 'changed': changed})
+    return _decorate(sid, plan), changed
+
+
 def _decorate(sid, plan):
     """补充今天位置、进度、节奏预警。"""
     done = sum(1 for d in plan['days'] if d.get('status') == 'done')
