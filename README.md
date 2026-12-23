@@ -2,7 +2,7 @@
 
 # 知源学伴 · ZhiYuan Study
 
-**面向大学生的 AI 学习伙伴**
+**面向大学生的 AI 学习伙伴**<br>
 学习私教 · 课程中心 · 学习画像 · 引导问答
 
 [![Python](https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
@@ -11,7 +11,7 @@
 [![Data](https://img.shields.io/badge/data-stays%20local-2ea44f)](#数据与隐私)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-<img src="docs/images/dashboard.png" alt="学习仪表盘" width="880">
+<img src="docs/images/home-v2.png" alt="学习画像" width="880">
 
 </div>
 
