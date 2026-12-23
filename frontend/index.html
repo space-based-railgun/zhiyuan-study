@@ -5,29 +5,42 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>知源学伴 · AI辅助学习系统</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/study.css">
+<link rel="stylesheet" href="/coach.css">
+<link rel="stylesheet" href="/learning.css">
 <link rel="stylesheet" href="/vendor/katex/katex.min.css">
 <script src="/vendor/katex/katex.min.js" defer></script>
 <script src="/vendor/katex/auto-render.min.js" defer></script>
 </head>
 <body>
 <div id="app">
+  <header id="mobile-top" class="noprint">
+    <button id="menu-open" aria-controls="sidebar" aria-expanded="false" aria-label="打开导航"></button>
+    <a class="wordmark" href="#/dashboard">知源学伴</a>
+    <button id="mobile-settings" aria-label="接入设置"></button>
+  </header>
+  <div id="scrim" hidden></div>
   <aside id="sidebar">
-    <div class="logo"><span class="logo-icon">📚</span><span>知源学伴</span><span class="logo-sub">AI 辅助学习</span></div>
-    <nav id="nav"></nav>
+    <div class="logo"><a class="wordmark" href="#/dashboard">知源学伴</a>
+      <button id="menu-close" aria-label="关闭导航"></button></div>
+    <nav id="nav" aria-label="功能导航"></nav>
     <div id="sidebar-foot">
       <div id="student-box">
         <label>学习档案</label>
         <div class="row">
-          <select id="student-select"></select>
-          <button id="btn-add-student" title="新建档案">＋</button>
+          <select id="student-select" aria-label="切换学习档案"></select>
+          <button id="btn-add-student" title="新建档案" aria-label="新建档案">＋</button>
         </div>
       </div>
-      <div id="llm-badge" class="badge-off" title="点击打开接入设置">● 离线演示模式</div>
-      <button id="btn-settings" style="margin-top:8px;width:100%;border:none;border-radius:8px;padding:7px;background:#2c3a63;color:#fff;cursor:pointer;font-size:13px">⚙ 接入设置 / API</button>
-      <button id="btn-tour" style="margin-top:6px;width:100%;border:none;border-radius:8px;padding:6px;background:transparent;color:#9fb0d8;cursor:pointer;font-size:12px">❓ 新手引导</button>
+      <button id="llm-badge" class="badge-off" title="点击打开接入设置">● 离线模式</button>
+      <div class="side-tools">
+        <button id="btn-settings" title="接入设置 / API">接入设置</button>
+        <button id="btn-tour">新手引导</button>
+      </div>
     </div>
   </aside>
   <main id="main"><div class="loading">加载中…</div></main>
+  <nav id="mobile-tabs" class="noprint" aria-label="常用功能"></nav>
 </div>
 
 <div id="settings-modal" style="display:none;position:fixed;inset:0;background:rgba(10,15,30,.55);z-index:50;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto">
@@ -76,6 +89,10 @@
   </div>
 </div>
 <div id="toast"></div>
+<script src="/shell.js"></script>
+<script src="/home.js"></script>
+<script src="/coach.js"></script>
+<script src="/learning.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

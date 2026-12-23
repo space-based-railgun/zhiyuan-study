@@ -6,7 +6,7 @@
 3. 每次真实学习行为自动发分（RULES），任务完成另有任务分。
 """
 import datetime
-import json
+from copy import deepcopy
 import threading
 import time
 import uuid
@@ -32,11 +32,9 @@ def _default():
 
 def load(sid):
     with _lock:
-        try:
-            with open(_path(sid), encoding='utf-8') as f:
-                state = json.load(f)
-        except (OSError, ValueError):
-            state = {}
+        state = store._read_json(_path(sid), {})
+        if store.cloud_enabled():
+            state = deepcopy(state)
     s = _default()
     for k in s:
         if k in state and state[k] is not None:
@@ -129,10 +127,12 @@ def notify(sid, etype, payload=None):
     return total
 
 
-def notify_kp(sid, subject, kp_id):
+def notify_kp(sid, subject, kp_id, *, coach_source='', topic_name=''):
     """知识点正向事件（如诊断卷答对）→ 完成对应薄弱点任务。"""
     s = load(sid)
     total = 0
+    if coach_source:
+        total += award(s, 2, '私教练习 · ' + topic_name, '学习', coach_source)
     target = 'zy:kp:%s:%s' % (subject, kp_id)
     for t in s['tasks']:
         if not t.get('done') and t.get('source') == target:

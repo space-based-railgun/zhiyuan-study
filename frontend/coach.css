@@ -1,0 +1,86 @@
+.coach-link,.private-coach button,.co-head,.co-actions,.co-kicker,.co-reward,.co-method h3,.co-method a,.private-coach li {
+  display:flex; align-items:center; gap:8px;
+}
+.coach-link { margin:0 0 16px; width:fit-content; text-decoration:none; font-weight:600; font-size:14px; }
+.private-coach { --co-gap:18px; color:var(--ink); }
+.private-coach button,.private-coach select,.private-coach input:not([type=radio]) {
+  cursor:pointer; font-size:14px; color:var(--brand); border:1px solid #ceded8; font-weight:600;
+  border-radius:10px; padding:0 15px; background:white; min-height:40px; width:auto;
+}
+.private-coach button:hover { background:#eff9f5; }
+.private-coach button.co-primary { background:var(--brand); color:white; border-color:transparent; }
+.private-coach button.co-primary:hover { background:#0b514b; }
+.private-coach h1,.private-coach h2,.private-coach h3 { margin:0; }
+.private-coach h1 { font-size:26px; letter-spacing:.5px; margin-right:auto; }
+.private-coach h2 { font-size:18px; }
+.private-coach h3 { font-size:16px; line-height:1.65; }
+.co-head { flex-wrap:wrap; margin-bottom:20px; gap:12px; }
+.co-head select { color:var(--ink); }
+#co-settings { display:flex; flex-wrap:wrap; align-items:end; gap:14px; margin-bottom:16px; }
+#co-settings label { font-size:13px; color:var(--ink-2); }
+#co-settings input { display:block; width:100%; margin-top:6px; }
+.private-coach small { display:block; font-size:13px; line-height:1.65; color:var(--muted); }
+#co-settings small { width:100%; }
+.co-scenery { border-radius:20px; padding:28px 30px; background:#105950 url(/coach-hills.svg) no-repeat right center / auto 100%; color:white; }
+.co-kicker { color:#c0e9da; font-size:14px; font-weight:500; }
+.co-kicker i { width:3px; height:3px; background:currentColor; border-radius:50%; margin:0 3px; }
+.co-scenery h2 { margin:12px 0 6px; font-size:clamp(22px,2.1vw,29px); letter-spacing:.3px; max-width:64%; }
+.co-scenery p { margin:0; line-height:1.7; font-size:14px; color:#e0f2ee; max-width:60%; }
+.co-actions { gap:12px; margin-top:20px; flex-wrap:wrap; }
+.co-actions .co-start { color:#104e43; min-height:44px; border:0; padding-inline:19px; }
+.co-actions .co-exam { color:#ffebbc; border:none; padding:0 4px; background:none; font-weight:500; gap:6px; }
+.co-actions .co-exam:hover { background:none; color:white; }
+.co-layout { display:grid; grid-template-columns:minmax(0,1.85fr) minmax(285px,1fr); align-items:start; gap:var(--co-gap); }
+.co-layout .home-panel { margin-top:var(--co-gap); }
+.private-coach ol { padding:0; margin:8px 0 0; }
+.private-coach li { list-style:none; position:relative; padding:13px 0; gap:13px; }
+.private-coach li>div { min-width:0; flex:1; }
+.private-coach li>span { display:grid; place-items:center; width:32px; height:32px; border-radius:50%; font-weight:600; color:var(--brand); background:#ebf6f1; font-size:13px; }
+.co-path li+li { border-top:1px solid #edf1ee; }
+.co-path li>svg { color:#8ca59c; }
+.private-coach strong { font-size:14px; color:var(--brand); }
+.co-path button { border:none; min-height:auto; text-align:left; padding:0; color:var(--ink); font-size:15px; line-height:1.7; }
+.co-path button:hover { background:none; color:var(--brand); }
+.co-path button:after { content:""; position:absolute; inset:0; }
+#co-all { margin:5px auto 0; color:var(--brand); font-size:13px; font-weight:500; position:relative; }
+.co-path .home-section { margin-bottom:6px; }
+.co-tasks progress { width:100%; height:7px; display:block; appearance:none; border:0; border-radius:8px; overflow:hidden; color:var(--brand); background:#e9f1ee; }
+.co-tasks progress::-webkit-progress-bar { background:#e9f1ee; }
+.co-tasks progress::-webkit-progress-value { background:#1c947d; border-radius:9px; }
+.co-tasks li>span { width:27px; height:27px; background:#f0f4f3; color:#637a74; }
+.co-tasks li.now span,.co-tasks li.complete span { background:var(--brand); color:white; }
+.co-tasks li.now span { box-shadow:0 0 0 4px var(--soft); }
+.co-tasks li:not(:last-child):after { content:""; position:absolute; width:1px; background:#d9e5e2; height:31px; top:calc(50% + 19px); left:13px; }
+.co-tasks li small { margin-top:3px; }
+.co-reward,.co-method a { text-decoration:none; font-size:14px; }
+.co-reward { color:#875214; background:#fff6e5; padding:12px; border-radius:10px; margin-top:6px; }
+.co-reward svg:last-child { margin-left:auto; }
+.co-method h3 svg { color:var(--brand); }
+.co-method p,.co-exercise p,.co-exercise details { color:#496460; font-size:14px; line-height:1.8; margin:10px 0; white-space:pre-wrap; }
+.co-exercise summary { color:var(--brand); cursor:pointer; }
+.co-exercise:focus { outline:none; }
+#co-answer { margin-top:14px; display:grid; gap:10px; }
+#co-answer label { display:flex; align-items:center; padding:13px; gap:10px; font-size:15px; border-radius:11px; cursor:pointer; border:1px solid var(--line); }
+#co-answer input { margin:0; width:16px; height:16px; accent-color:var(--brand); flex-shrink:0; }
+#co-answer label:has(:checked),#co-answer label.good,#co-answer label:has(:enabled):hover { border-color:#58a992; background:#edf8f3; color:#105950; }
+#co-answer label.miss:has(:checked) { border-color:#d68c74; background:#fef3ed; color:#933311; }
+#co-answer button { justify-self:start; margin-top:7px; }
+.co-feedback,#co-explanation:not(:empty) { margin-top:16px; border-radius:10px; padding:14px; background:#f4f8f7; }
+.co-feedback p,#co-explanation p { margin:4px 0 0; }
+@media(max-width:1080px) {
+  .co-scenery { background-size: min(42%,400px) auto; background-position:right bottom; }
+  .co-layout { grid-template-columns:minmax(0,1.65fr) minmax(254px,1fr); }
+}
+@media(max-width:960px) and (min-width:821px),(max-width:670px) {
+  .co-layout { grid-template-columns:minmax(0,1fr); gap:0; }
+  .private-coach { --co-gap:14px; }
+  .co-scenery { padding:20px; background-size: 45% auto; }
+  .co-scenery h2,.co-scenery p { max-width:100%; }
+  .co-actions { gap:8px; }
+  .co-scenery .co-actions { align-items:start; flex-direction:column; margin-top:12px; }
+  .co-kicker { font-size:12px; }
+  .co-head { gap:8px; margin-bottom:14px; }
+  .co-head h1 { font-size:21px; }
+  .co-head button,.co-head select { padding:0 8px; font-size:13px; gap:4px; }
+  .co-layout .home-panel { padding:17px 16px; }
+}

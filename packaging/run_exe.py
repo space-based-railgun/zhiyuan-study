@@ -80,6 +80,40 @@ def _free_port(start=8765, tries=30):
     return start
 
 
+def _sync_math_bank(src, dst):
+    """数学题库含用户内容。沿用本地版本，只追加从未见过的新种子 ID。"""
+    import json
+    import tempfile
+    if os.path.abspath(src) == os.path.abspath(dst):
+        return
+    with open(src, encoding='utf-8') as f:
+        seed = json.load(f)
+    ids = {q['id'] for q in seed['questions']}
+    if os.path.exists(dst):
+        with open(dst, encoding='utf-8') as f:
+            local = json.load(f)
+        # 旧版没有种子清单，不能凭缺失的 ID 区分用户删除与版本差异。
+        seen = set(local.get('_seed_ids', ids))
+        if '_seed_ids' in local and ids <= seen:
+            return
+        existing = {q['id'] for q in local['questions']}
+        local['questions'].extend(q for q in seed['questions']
+                                  if q['id'] not in seen and q['id'] not in existing)
+        ids.update(seen)
+    else:
+        local = seed
+    local['_seed_ids'] = sorted(ids)
+    # 同目录原子替换，写入失败时保留原文件。
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dst), suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(local, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, dst)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def _seed_assets(data_dir, res):
     """把只读资源里的静态数据（词库/图谱/题库/评分标准）同步到数据目录。
 
@@ -88,7 +122,7 @@ def _seed_assets(data_dir, res):
 
     升级行为：不能只在"目录不存在"时复制 —— 否则新版 exe 里更新的词库/知识图谱
     永远到不了老用户手里。这里按文件逐个比对（缺失或大小不同就覆盖）；
-    用户自己的学习数据都在 db/ 下，不受影响。
+    可编辑的数学题库单独合并，不能用文件大小判断是否覆盖。
     """
     import shutil
     src_data = os.path.join(res, 'data')
@@ -110,6 +144,9 @@ def _seed_assets(data_dir, res):
             for fn in files:
                 s = os.path.join(root, fn)
                 d = os.path.join(target, fn)
+                if fn == 'math_bank.json':
+                    _sync_math_bank(s, d)
+                    continue
                 try:
                     if os.path.exists(d) and os.path.getsize(d) == os.path.getsize(s):
                         continue        # 大小一致视为同一份（这些都是小 JSON，够用）
@@ -158,7 +195,7 @@ def main():
                               if llm.available() else '未配置 → 离线知识库模式'))
     st = archive.status()
     print('  归档    : %s' % ('每 %g 小时' % st['interval_hours'] if st['enabled'] else '未启用'))
-    print('  管理端  : %s/  → 侧栏「🛠 管理端」' % url)
+    print('  管理端  : %s/  → 侧栏「管理端」' % url)
     print('  地址    : %s   （关闭本窗口即退出）' % url)
     print('=' * 58)
     print()
@@ -170,7 +207,8 @@ def main():
         except Exception:  # noqa: BLE001
             pass
 
-    threading.Thread(target=_open, daemon=True).start()
+    if os.environ.get('ZY_NO_BROWSER') != '1':
+        threading.Thread(target=_open, daemon=True).start()
     try:
         archive.start_scheduler()
     except Exception:  # noqa: BLE001

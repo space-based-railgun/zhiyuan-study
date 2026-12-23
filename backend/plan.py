@@ -63,21 +63,34 @@ def _topo_kps(subject):
     return out, kps
 
 
+def ordered_topics(subject, priority=(), skip=()):
+    """优先安排目标及其尚未掌握的前置项，剩余考点保持拓扑顺序。"""
+    order, _ = _topo_kps(subject)
+    seen = set(skip)
+    result = []
+    for target in priority:
+        if target in seen:
+            continue
+        needed = knowledge.prereq_closure(subject, [target]) - seen
+        result.extend(k for k in order if k in needed)
+        seen.update(needed)
+    return result + [k for k in order if k not in seen]
+
+
 def _pick_kps(sid, subject, level):
     """按起点筛选考点：零基础全学；复习模式跳过已掌握(≥85)。薄弱考点集中在前半段攻克。"""
     order, kps = _topo_kps(subject)
     mastery = store.mastery_levels(sid) or {}
-    weak = set()
+    weak, skip = [], set()
     for k in order:
         rec = mastery.get(k) or {}
         score = rec.get('score', 50) if isinstance(rec, dict) else 50
         if level == 'review' and score >= 85:
+            skip.add(k)
             continue
         if score < 50:
-            weak.add(k)
-    ordered = [k for k in order if k in weak] + [k for k in order if k not in weak
-                                                 and not (level == 'review' and (mastery.get(k) or {}).get('score', 50) >= 85)]
-    return ordered, kps
+            weak.append(k)
+    return ordered_topics(subject, weak, skip), kps
 
 
 def _fallback_plan(sid, subject, level, daily_minutes):
@@ -181,30 +194,6 @@ def mark_done(sid, day, score=None):
     return _decorate(sid, plan), awarded
 
 
-def mark_done_by_evidence(sid, day, evidence):
-    """今日镜证据验收完成：只记完成与证据，不发放积分。"""
-    plan = _load(sid)
-    if not plan:
-        raise ValueError('还没有学习计划')
-    d = next((x for x in plan['days'] if x['day'] == int(day)), None)
-    if not d:
-        raise ValueError('计划里没有这一天')
-    changed = False
-    if not d.get('status'):
-        d['status'] = 'done'
-        d['done_ts'] = time.time()
-        d['evidence'] = evidence
-        changed = True
-    else:
-        # 已手动完成时保留原状态，只补证据
-        if not d.get('evidence'):
-            d['evidence'] = evidence
-    _save(sid, plan)
-    store.log_event(sid, 'plan', {'action': 'done-by-evidence', 'day': day,
-                                  'minutes': evidence.get('minutes'), 'changed': changed})
-    return _decorate(sid, plan), changed
-
-
 def _decorate(sid, plan):
     """补充今天位置、进度、节奏预警。"""
     done = sum(1 for d in plan['days'] if d.get('status') == 'done')
@@ -239,5 +228,6 @@ def summary_for_dashboard(sid):
     return {'subject': plan['subject'], 'subject_name': knowledge.subjects().get(plan['subject'], ''),
             'goal': plan.get('goal', ''), 'done_n': done, 'total_n': len(plan['days']),
             'today_day': today['day'] if today else None,
+            'minutes': today.get('minutes', plan.get('daily_minutes')) if today else 0,
             'today_title': today['title'] if today else '（已全部完成 🎉）',
             'pace_warning': _decorate(sid, plan).get('pace_warning', '')}

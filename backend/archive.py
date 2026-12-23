@@ -35,7 +35,6 @@ import zipfile
 
 from . import store
 
-ARCHIVE_SUBDIR = os.path.join('data', 'db', 'archive')
 _last = {'ts': 0, 'ok': None, 'detail': '', 'name': '', 'bytes': 0}
 _lock = threading.Lock()
 _run_lock = threading.Lock()
@@ -65,31 +64,42 @@ def enabled():
     return bool((c['github_repo'] and c['github_token']) or c['webhook'])
 
 
-def snapshot_bytes():
-    """把 data/db 打成 zip（排除 archive 自身，避免递归）。
+def snapshot_bytes(*, manual=False):
+    """从实际数据目录备份。保留手动下载和定时归档各自的旧版恢复路径。"""
+    if store.cloud_enabled():
+        raise OSError('当前使用远程数据库，请从数据库服务备份，不能只导出本地文件')
+    root = store.DB_DIR
+    prefix = 'zhiyuan-backup/db/' if manual else 'zhiyuan-backup/'
+    bank_prefix = 'zhiyuan-backup/bank/' if manual else 'zhiyuan-bank/'
+    skip_names = {'config.json', 'llm_config.json', '.secret'}
+    expected = set(store.all_sids())
+    profiles = set()
 
-    安全：额外排除含 API Key 的配置 —— 根级 config.json 与每个账号的 llm_config.json。
-    归档通常推到管理员自己的仓库，不应把学生的 Key 一起搬过去；
-    恢复后各人重新填一次 Key 即可，学习数据不受影响。
-    """
-    root = os.path.join(store.BASE, 'data', 'db')
-    archive_root = os.path.join(store.BASE, ARCHIVE_SUBDIR)
-    skip_names = {'config.json', 'llm_config.json'}
+    def fail(error):
+        raise error
+
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
-        for dirpath, _dirs, files in os.walk(root):
-            if os.path.abspath(dirpath).startswith(os.path.abspath(archive_root)):
-                continue
+        for dirpath, dirs, files in os.walk(root, onerror=fail):
+            if dirpath == root:
+                dirs[:] = [d for d in dirs if d.lower() != 'archive']
             for fn in files:
-                if fn in skip_names:
+                if fn.lower() in skip_names or fn.lower().endswith('.tmp'):
                     continue
                 full = os.path.join(dirpath, fn)
-                rel = os.path.relpath(full, root)
-                try:
-                    with open(full, 'rb') as f:
-                        z.writestr('zhiyuan-backup/' + rel.replace('\\', '/'), f.read())
-                except OSError:
+                if os.path.islink(full):
                     continue
+                rel = os.path.relpath(full, root).replace('\\', '/')
+                z.write(full, prefix + rel)
+                if fn == 'profile.json' and rel.count('/') == 1:
+                    profiles.add(rel.split('/')[0])
+        if expected - profiles:
+            raise OSError('部分学生档案缺失，已停止生成不完整的备份')
+        bank_path = os.path.join(store.DATA_DIR, 'bank', 'math_bank.json')
+        if os.path.isfile(bank_path):
+            z.write(bank_path, bank_prefix + 'math_bank.json')
+        if not z.namelist():
+            raise OSError('暂无可备份的学习记录')
     return buf.getvalue()
 
 
@@ -181,7 +191,7 @@ def push_webhook(cfg, name, data, timeout=60):
 # ---------------- 本地副本 + 主流程 ----------------
 
 def _save_local(name, data, keep):
-    d = os.path.join(store.BASE, ARCHIVE_SUBDIR)
+    d = os.path.join(store.DB_DIR, 'archive')
     try:
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, name), 'wb') as f:

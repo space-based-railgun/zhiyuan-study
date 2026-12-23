@@ -135,8 +135,12 @@ def add(fields):
     kp_ids = [k for k in (fields.get('kp_ids') or []) if knowledge.get_kp(subject, k)][:6]
     with _lock:
         d = _load()
+        # 自录题编号独立于内置 MQ 编号，原有编号保持不变。
         d['seq'] = int(d.get('seq', 0)) + 1
-        q = {'id': 'MQ-%04d' % d['seq'], 'subject': subject, 'kp_ids': kp_ids,
+        used = {item['id'] for item in d.get('questions', [])}
+        while 'UQ-%04d' % d['seq'] in used:
+            d['seq'] += 1
+        q = {'id': 'UQ-%04d' % d['seq'], 'subject': subject, 'kp_ids': kp_ids,
              'type': qtype, 'difficulty': fields.get('difficulty', 'mid') if fields.get('difficulty') in DIFFS else 'mid',
              'stem': stem[:2000],
              'options': [{'key': o.get('key', 'ABCD'[i]).upper()[:1], 'text': str(o.get('text', ''))[:500]}

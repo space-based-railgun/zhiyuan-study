@@ -72,14 +72,20 @@ def _rows(body):
 def db_get_json(key):
     from urllib.parse import quote
     s, body = _rdb('GET', '/zy_store?select=val&key=eq.' + quote(key, safe=''))
-    rows = _rows(body)
+    if s != 200:
+        raise OSError('读取云端记录失败')
+    rows = json.loads(body)
+    if not isinstance(rows, list):
+        raise OSError('云端记录格式有误')
     return rows[0].get('val') if rows and isinstance(rows[0], dict) else None
 
 
 def db_put_json(key, obj):
     from urllib.parse import quote
-    _rdb('POST', '/zy_store', {'key': key, 'val': obj, 'up': int(time.time())},
-         prefer='resolution=merge-duplicates')
+    status, _ = _rdb('POST', '/zy_store', {'key': key, 'val': obj, 'up': int(time.time())},
+                     prefer='resolution=merge-duplicates')
+    if not 200 <= status < 300:
+        raise OSError('保存云端记录失败')
 
 
 def db_del(key):
@@ -167,7 +173,7 @@ def _path(*parts):
     return os.path.join(DB_DIR, *parts)
 
 
-def _read_json(path, default):
+def _read_json(path, default, *, strict=False):
     if cloud_enabled():
         key = _key_of(path)
         with _lock:
@@ -176,6 +182,8 @@ def _read_json(path, default):
         try:
             val = db_get_json(key)
         except OSError:
+            if strict:
+                raise
             return default
         if val is None or not isinstance(val, (dict, list)):
             val = default
@@ -185,7 +193,11 @@ def _read_json(path, default):
     try:
         with open(path, encoding='utf-8') as f:
             return json.load(f)
+    except FileNotFoundError:
+        return default
     except (OSError, ValueError):
+        if strict:
+            raise
         return default
 
 
@@ -408,10 +420,6 @@ def observe_answer(sid, kp_id, subject, correct):
     rec['last'] = time.time()
     rec['subject'] = subject
     m[kp_id] = rec
-    # 掌握度趋势快照：每考点保留最近 60 个点（知识图谱页趋势曲线 / 周报增量用）
-    hist = prof.setdefault('mastery_hist', {}).setdefault(kp_id, [])
-    hist.append({'t': time.time(), 's': rec['score']})
-    prof['mastery_hist'][kp_id] = hist[-60:]
     save_profile(sid, prof)
     return rec
 
@@ -429,8 +437,40 @@ def log_event(sid, etype, payload):
                       {'ts': time.time(), 'type': etype, **payload})
 
 
+def _recent_events(path, limit, etype):
+    """本地日志从尾部按块读取，先按换行切分字节，避免截断中文字符。"""
+    found = []
+    try:
+        with open(path, 'rb') as stream:
+            pos = stream.seek(0, os.SEEK_END)
+            carry = b''
+            while pos:
+                size = min(pos, 65536)
+                pos -= size
+                stream.seek(pos)
+                lines = (stream.read(size) + carry).split(b'\n')
+                carry = lines.pop(0) if pos else b''
+                for raw in reversed(lines):
+                    if not raw.strip():
+                        continue
+                    try:
+                        item = json.loads(raw.decode('utf-8'))
+                    except ValueError:
+                        continue
+                    if isinstance(item, dict) and (not etype or item.get('type') == etype):
+                        found.append(item)
+                        if len(found) == limit:
+                            return found[::-1]
+    except OSError:
+        pass
+    return found[::-1]
+
+
 def get_history(sid, limit=50, etype=None):
-    recs = _read_jsonl(_path(sid, 'history.jsonl'))
+    path = _path(sid, 'history.jsonl')
+    if not cloud_enabled() and limit and limit > 0:
+        return _recent_events(path, limit, etype)
+    recs = _read_jsonl(path)
     if etype:
         recs = [r for r in recs if r.get('type') == etype]
     return recs[-limit:]
@@ -452,7 +492,7 @@ def list_papers(sid):
     for fn in _list_dir(sid + '/papers'):
         p = _read_json(_path(sid, 'papers', fn), None)
         if p:
-            out.append({k: p.get(k) for k in ('id', 'created', 'subject', 'status', 'score', 'difficulty')})
+            out.append({k: p.get(k) for k in ('id', 'created', 'subject', 'status', 'score', 'difficulty', 'pending')})
     return out
 
 
