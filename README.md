@@ -3,7 +3,7 @@
 # 知源学伴 · ZhiYuan Study
 
 **面向大学生的 AI 学习伙伴**
-引导式问答 · 错题变式重练 · 诊断卷 · 间隔复习 · 积分督学
+学习私教 · 课程中心 · 学习画像 · 引导问答
 
 [![Python](https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-success)](#技术架构)
